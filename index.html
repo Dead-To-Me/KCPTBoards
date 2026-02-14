@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Тестовый фронтенд</title>
+    <link rel="stylesheet" href="static/styles.css">
+</head>
+<body>
+<div class="container">
+    <div id="authSection" class="auth-section">
+        <div class="tabs">
+            <button class="tab active" onclick="showTab('login')">Вход</button>
+            <button class="tab" onclick="showTab('register')">Регистрация</button>
+        </div>
+
+        <div id="loginForm" class="form">
+            <div class="form-group">
+                <label>Email</label>
+                <input type="email" id="loginEmail" placeholder="email@example.com">
+                <div id="loginEmailError" class="field-error"></div>
+            </div>
+            <div class="form-group">
+                <label>Пароль</label>
+                <input type="password" id="loginPassword" placeholder="••••••••">
+                <div id="loginPasswordError" class="field-error"></div>
+            </div>
+            <button onclick="login()">Войти</button>
+            <div id="loginError" class="error-message"></div>
+        </div>
+
+        <div id="registerForm" class="form hidden">
+            <div class="form-group">
+                <label>Email</label>
+                <input type="email" id="regEmail" placeholder="email@example.com">
+                <div id="regEmailError" class="field-error"></div>
+            </div>
+            <div class="form-group">
+                <label>Имя (только латиница)</label>
+                <input type="text" id="regName" placeholder="John">
+                <div id="regNameError" class="field-error"></div>
+            </div>
+            <div class="form-group">
+                <label>Пароль (мин. 8 символов, цифры и спецсимволы)</label>
+                <input type="password" id="regPassword" placeholder="••••••••">
+                <div id="regPasswordError" class="field-error"></div>
+            </div>
+            <button onclick="register()">Зарегистрироваться</button>
+            <div id="regError" class="error-message"></div>
+        </div>
+    </div>
+
+    <div id="mainContent" class="hidden">
+        <div class="user-info">
+            <div>
+                <strong>Пользователь:</strong> <span id="userName"></span>
+            </div>
+            <button class="logout-btn" onclick="logout()">Выйти</button>
+        </div>
+
+        <div class="nav-buttons">
+            <button onclick="showMyBoards()">Мои доски</button>
+            <button onclick="showPublicBoards()">Публичные доски</button>
+            <button onclick="createBoard()">➕ Создать доску</button>
+        </div>
+
+        <div id="boardsList">
+            <h2 id="boardsTitle">Мои доски</h2>
+
+            <div id="publicFilter" class="filter-section hidden">
+                <label>Сортировка по лайкам:</label>
+                <select id="sortLikes">
+                    <option value="desc">По убыванию</option>
+                    <option value="asc">По возрастанию</option>
+                </select>
+                <button onclick="loadPublicBoards()">Применить</button>
+            </div>
+
+            <div id="boardsGrid" class="boards-grid"></div>
+        </div>
+
+        <div id="boardDetail" class="hidden">
+            <button onclick="backToBoards()">← Назад к доскам</button>
+
+            <div class="board-detail">
+                <h2 id="boardTitle"></h2>
+
+                <div class="tools-panel">
+                    <button class="tool-btn" onclick="setTool('select')">🔍 Выбрать</button>
+                    <button class="tool-btn" onclick="setTool('rectangle')">⬜ Прямоугольник</button>
+                    <button class="tool-btn" onclick="setTool('circle')">⚪ Круг</button>
+                    <button class="tool-btn" onclick="setTool('line')">📏 Линия</button>
+                    <button class="tool-btn" onclick="setTool('text')">📝 Текст</button>
+                    <button class="tool-btn" onclick="addImage()">🖼️ Изображение</button>
+                    <button class="tool-btn" onclick="rotateSelected(-15)">🔄 -15°</button>
+                    <button class="tool-btn" onclick="rotateSelected(15)">🔄 +15°</button>
+                    <button class="tool-btn" onclick="resizeSelected(10, 10)">➕ Размер</button>
+                    <button class="tool-btn" onclick="resizeSelected(-10, -10)">➖ Размер</button>
+                    <button class="tool-btn" style="background: #dc3545; color: white;" onclick="deleteSelected()">🗑️
+                        Удалить
+                    </button>
+                </div>
+
+                <div class="canvas-container">
+                    <canvas id="boardCanvas" width="1600" height="900"></canvas>
+                </div>
+
+                <div class="share-section">
+                    <h3>Поделиться доступом</h3>
+                    <div class="form-group">
+                        <input type="email" id="shareEmail" placeholder="email@example.com">
+                        <button onclick="shareBoard()">Предоставить доступ</button>
+                    </div>
+
+                    <h3>Публичная ссылка</h3>
+                    <button onclick="makePublic()">Сделать публичной</button>
+                    <div id="publicLink" class="public-link hidden"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let currentUser = null;
+    let token = localStorage.getItem('token');
+    let currentBoard = null;
+    let currentTool = 'select';
+    let boards = [];
+    let selectedObject = null;
+    let ws = null;
+    let objects = [];
+    let focusedObjects = {};
+
+    const canvas = document.getElementById('boardCanvas');
+    const ctx = canvas.getContext('2d');
+
+    if (token) {
+        checkAuth();
+    }
+
+    window.addEventListener('load', function () {
+        const path = window.location.pathname;
+        if (path.startsWith('/board/')) {
+            const hash = path.replace('/board/', '');
+            if (hash) {
+                loadPublicBoardByHash(hash);
+            }
+        }
+    });
+
+    async function loadPublicBoardByHash(hash) {
+
+        try {
+            const response = await fetch(`/api/public/boards/${hash}`);
+
+            if (response.ok) {
+                const board = await response.json();
+
+                toggleNavigation(true);
+
+                document.getElementById('authSection').classList.add('hidden');
+                document.getElementById('mainContent').classList.remove('hidden');
+                document.getElementById('boardsList').classList.add('hidden');
+                document.getElementById('boardDetail').classList.remove('hidden');
+
+                document.getElementById('boardTitle').textContent = board.title;
+
+                const toolsPanel = document.querySelector('.tools-panel');
+                const shareSection = document.querySelector('.share-section');
+                if (toolsPanel) toolsPanel.style.display = 'none';
+                if (shareSection) shareSection.style.display = 'none';
+
+                currentBoard = board.id;
+
+                connectPublicWebSocket(board.id);
+            } else {
+                alert('Доска не найдена');
+            }
+        } catch (error) {
+            alert('Ошибка загрузки доски');
+        }
+    }
+
+    function connectPublicWebSocket(boardId) {
+        ws = new WebSocket(`ws://${window.location.host}/ws/board/${boardId}`);
+
+        ws.onopen = () => {
+            ws.send(JSON.stringify({
+                token: null
+            }));
+        };
+
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'init') {
+                objects = data.objects;
+                renderCanvas();
+            } else if (data.type === 'object_updated') {
+                updateObject(data.object);
+                renderCanvas();
+            }
+        };
+    }
+
+    function toggleNavigation(hide) {
+        const navButtons = document.querySelector('.nav-buttons');
+        const boardsTitle = document.getElementById('boardsTitle');
+        const boardsGrid = document.getElementById('boardsGrid');
+        const publicFilter = document.getElementById('publicFilter');
+
+        if (hide) {
+            if (navButtons) navButtons.style.display = 'none';
+            if (boardsTitle) boardsTitle.style.display = 'none';
+            if (boardsGrid) boardsGrid.style.display = 'none';
+            if (publicFilter) publicFilter.style.display = 'none';
+        } else {
+            if (navButtons) navButtons.style.display = 'flex';
+            if (boardsTitle) boardsTitle.style.display = 'block';
+            if (boardsGrid) boardsGrid.style.display = 'grid';
+        }
+    }
+
+    function showTab(tab) {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.getElementById('loginForm').classList.add('hidden');
+        document.getElementById('registerForm').classList.add('hidden');
+
+        if (tab === 'login') {
+            document.querySelector('.tab').classList.add('active');
+            document.getElementById('loginForm').classList.remove('hidden');
+        } else {
+            document.querySelectorAll('.tab')[1].classList.add('active');
+            document.getElementById('registerForm').classList.remove('hidden');
+        }
+    }
+
+    function clearErrors() {
+        document.querySelectorAll('.field-error').forEach(el => el.textContent = '');
+        document.querySelectorAll('.error-message').forEach(el => el.textContent = '');
+        document.querySelectorAll('input').forEach(el => el.classList.remove('error'));
+    }
+
+    function showErrors(errors) {
+        clearErrors();
+
+        if (typeof errors === 'object') {
+            for (let field in errors) {
+                let input = document.getElementById(`reg${field.charAt(0).toUpperCase() + field.slice(1)}`);
+                let errorEl = document.getElementById(`reg${field.charAt(0).toUpperCase() + field.slice(1)}Error`);
+
+                if (field === 'email' || field === 'name' || field === 'password') {
+                    if (input) input.classList.add('error');
+                    if (errorEl) errorEl.textContent = errors[field];
+                } else {
+                    document.getElementById('regError').textContent = errors[field];
+                }
+            }
+        } else {
+            document.getElementById('regError').textContent = errors;
+        }
+    }
+
+    async function register() {
+        clearErrors();
+
+        const email = document.getElementById('regEmail').value;
+        const name = document.getElementById('regName').value;
+        const password = document.getElementById('regPassword').value;
+
+        try {
+            const response = await fetch('/api/register', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({email, name, password})
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                showErrors(data.detail);
+                return;
+            }
+
+            alert('Регистрация успешна! Теперь войдите.');
+            showTab('login');
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+            document.getElementById('regError').textContent = 'Ошибка соединения';
+        }
+    }
+
+    async function login() {
+        clearErrors();
+
+        const email = document.getElementById('loginEmail').value;
+        const password = document.getElementById('loginPassword').value;
+
+        try {
+            const response = await fetch('/api/login', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({email, password})
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                if (data.detail) {
+                    document.getElementById('loginError').textContent = data.detail;
+                }
+                return;
+            }
+
+            token = data.token;
+            currentUser = data.user;
+            localStorage.setItem('token', token);
+
+            document.getElementById('userName').textContent = currentUser.name;
+            document.getElementById('authSection').classList.add('hidden');
+            document.getElementById('mainContent').classList.remove('hidden');
+
+            loadMyBoards();
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+            document.getElementById('loginError').textContent = 'Ошибка соединения';
+        }
+    }
+
+    async function checkAuth() {
+        try {
+            const response = await fetch('/api/boards', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const userResponse = await fetch('/api/me', {
+                    headers: {
+                        'Authorization': `Bearer ${token}`
+                    }
+                });
+
+                if (userResponse.ok) {
+                    currentUser = await userResponse.json();
+                } else {
+                    currentUser = {id: token, name: 'User'};
+                }
+
+                document.getElementById('userName').textContent = currentUser.name;
+                document.getElementById('authSection').classList.add('hidden');
+                document.getElementById('mainContent').classList.remove('hidden');
+                loadMyBoards();
+            } else {
+                localStorage.removeItem('token');
+            }
+        } catch (error) {
+            console.error('Ошибка:', error);
+        }
+    }
+
+    function logout() {
+        localStorage.removeItem('token');
+        token = null;
+        currentUser = null;
+        document.getElementById('authSection').classList.remove('hidden');
+        document.getElementById('mainContent').classList.add('hidden');
+        clearErrors();
+    }
+
+    async function loadMyBoards() {
+        document.getElementById('boardsTitle').textContent = 'Мои доски';
+        document.getElementById('publicFilter').classList.add('hidden');
+
+        try {
+            const response = await fetch('/api/boards', {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            boards = await response.json();
+            renderBoards(boards);
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+        }
+    }
+
+    async function loadPublicBoards() {
+        document.getElementById('boardsTitle').textContent = 'Публичные доски';
+        document.getElementById('publicFilter').classList.remove('hidden');
+
+        const sortOrder = document.getElementById('sortLikes').value;
+
+        try {
+            let url = '/api/public/boards';
+            if (sortOrder) {
+                url += `?sort=${sortOrder}`;
+            }
+
+            const response = await fetch(url, {
+                headers: token ? {
+                    'Authorization': `Bearer ${token}`
+                } : {}
+            });
+
+            boards = await response.json();
+            renderBoards(boards);
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+        }
+    }
+
+    function renderBoards(boards) {
+        const grid = document.getElementById('boardsGrid');
+        grid.innerHTML = '';
+
+        boards.forEach(board => {
+            const card = document.createElement('div');
+            card.className = 'board-card';
+            card.onclick = () => openBoard(board.id);
+
+            const ownerName = board.owner_name;
+
+            card.innerHTML = `
+            <h3>${board.title}</h3>
+            <div class="board-meta">
+                <span>👤 ${ownerName}</span>
+                ${board.is_public ? '<span class="public-badge">Публичная</span>' : ''}
+            </div>
+            <div class="board-meta">
+                <span>❤️ ${board.likes_count || 0}</span>
+                <button class="like-btn ${board.is_liked ? 'liked' : ''}" onclick="event.stopPropagation(); toggleLike(${board.id})">
+                    ${board.is_liked ? '❤️' : '🤍'}
+                </button>
+            </div>
+        `;
+
+            grid.appendChild(card);
+        });
+    }
+
+    async function createBoard() {
+        const title = prompt('Введите название доски:');
+        if (!title) return;
+
+        try {
+            const response = await fetch('/api/boards', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({title})
+            });
+
+            if (response.ok) {
+                loadMyBoards();
+            } else {
+                alert('Ошибка при создании доски');
+            }
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+        }
+    }
+
+    async function openBoard(boardId) {
+        if (!boardId) {
+            console.error('boardId is null');
+            return;
+        }
+
+        currentBoard = boardId;
+
+        try {
+            const response = await fetch(`/api/boards/${boardId}`, {
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const board = await response.json();
+                document.getElementById('boardTitle').textContent = board.title;
+
+                const makePublicBtn = document.querySelector('.share-section button[onclick="makePublic()"]');
+                const publicLinkDiv = document.getElementById('publicLink');
+
+                if (board.is_public) {
+                    if (makePublicBtn) makePublicBtn.style.display = 'none';
+                    publicLinkDiv.textContent = window.location.origin + '/board/' + board.public_hash;
+                    publicLinkDiv.classList.remove('hidden');
+                } else {
+                    if (makePublicBtn) makePublicBtn.style.display = 'block';
+                    publicLinkDiv.classList.add('hidden');
+                }
+
+            }
+        } catch (error) {
+            console.error('Ошибка загрузки информации о доске:', error);
+            document.getElementById('boardTitle').textContent = 'Доска';
+        }
+
+        toggleNavigation(true);
+
+        document.getElementById('boardsList').classList.add('hidden');
+        document.getElementById('boardDetail').classList.remove('hidden');
+
+        const toolsPanel = document.querySelector('.tools-panel');
+        const shareSection = document.querySelector('.share-section');
+        if (toolsPanel) toolsPanel.style.display = 'flex';
+        if (shareSection) shareSection.style.display = 'block';
+
+        connectWebSocket(boardId);
+    }
+
+    function backToBoards() {
+        if (ws) {
+            ws.close();
+            ws = null;
+        }
+
+        toggleNavigation(false);
+
+        document.getElementById('boardsList').classList.remove('hidden');
+        document.getElementById('boardDetail').classList.add('hidden');
+        currentBoard = null;
+        objects = [];
+        renderCanvas();
+    }
+
+    function connectWebSocket(boardId) {
+        ws = new WebSocket(`ws://${window.location.host}/ws/board/${boardId}`);
+
+        ws.onopen = () => {
+            ws.send(JSON.stringify({
+                token: token
+            }));
+        };
+
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            console.log(data)
+
+            if (data.type === 'init') {
+                objects = data.objects;
+                renderCanvas();
+
+            } else if (data.type === 'object_updated') {
+                const index = objects.findIndex(o => o.id === data.object.id);
+                if (index >= 0) {
+                    objects[index] = data.object;
+                } else {
+                    objects.push(data.object);
+                }
+                renderCanvas();
+
+            } else if (data.type === 'object_deleted') {
+                const index = objects.findIndex(o => o.id === data.object_id);
+                if (index >= 0) {
+                    objects.splice(index, 1);
+                    if (selectedObject && selectedObject.id === data.object_id) {
+                        selectedObject = null;
+                    }
+                    renderCanvas();
+                }
+            } else if (data.type === 'object_focused') {
+                if (data.user_name !== currentUser?.name) {
+                    focusedObjects[data.object_id] = data.user_name;
+                    renderCanvas();
+                }
+            } else if (data.type === 'object_blurred') {
+                delete focusedObjects[data.object_id];
+                renderCanvas();
+
+            } else if (data.type === 'focus_error') {
+                alert(data.message);
+            } else if (data.type === 'error') {
+                alert(`Ошибка: ${data.message}`);
+            }
+        };
+    }
+
+    function updateObject(updatedObj) {
+        const index = objects.findIndex(o => o.id === updatedObj.id);
+        if (index >= 0) {
+            objects[index] = updatedObj;
+        } else {
+            objects.push(updatedObj);
+        }
+        renderCanvas();
+    }
+
+    function renderCanvas() {
+        ctx.clearRect(0, 0, 1600, 900);
+
+        ctx.strokeStyle = '#333';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(0, 0, 1600, 900);
+
+        objects.forEach(obj => {
+            drawObject(obj);
+
+            if (focusedObjects[obj.id]) {
+                ctx.strokeStyle = '#1a73e8';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([5, 5]);
+                ctx.strokeRect(obj.data.x - 5, obj.data.y - 5,
+                    obj.data.width + 10, obj.data.height + 10);
+                ctx.setLineDash([]);
+
+                ctx.fillStyle = '#1a73e8';
+                ctx.font = '12px Arial';
+                ctx.fillText(`✏️ ${focusedObjects[obj.id]}`, obj.data.x, obj.data.y - 10);
+            }
+        });
+    }
+
+    let isDrawing = false;
+    let startX, startY;
+    let currentObject = null;
+    let isMoving = false;
+    let isResizing = false;
+    let moveOffsetX, moveOffsetY;
+
+    canvas.addEventListener('mousedown', startDrawing);
+    canvas.addEventListener('mousemove', draw);
+    canvas.addEventListener('mouseup', stopDrawing);
+    canvas.addEventListener('mouseout', stopDrawing);
+
+    function startDrawing(e) {
+        if (currentTool === 'select') return;
+
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+
+        startX = (e.clientX - rect.left) * scaleX;
+        startY = (e.clientY - rect.top) * scaleY;
+
+        isDrawing = true;
+
+        const newId = 'obj_' + Date.now();
+        const minSize = 20;
+
+        switch (currentTool) {
+            case 'rectangle':
+                currentObject = {
+                    id: newId,
+                    type: 'rectangle',
+                    data: {
+                        x: startX - minSize / 2,
+                        y: startY - minSize / 2,
+                        width: minSize,
+                        height: minSize,
+                        rotation: 0,
+                        color: '#ff0000'
+                    }
+                };
+                break;
+
+            case 'circle':
+                currentObject = {
+                    id: newId,
+                    type: 'circle',
+                    data: {
+                        x: startX - minSize / 2,
+                        y: startY - minSize / 2,
+                        width: minSize,
+                        height: minSize,
+                        rotation: 0,
+                        color: '#00ff00'
+                    }
+                };
+                break;
+
+            case 'line':
+                currentObject = {
+                    id: newId,
+                    type: 'line',
+                    data: {
+                        x: startX - minSize / 2,
+                        y: startY - minSize / 2,
+                        width: minSize,
+                        height: minSize,
+                        rotation: 0,
+                        color: '#0000ff'
+                    }
+                };
+                break;
+
+            case 'text':
+                const text = prompt('Введите текст:', 'Текст');
+                if (text) {
+                    currentObject = {
+                        id: newId,
+                        type: 'text',
+                        data: {
+                            x: startX,
+                            y: startY,
+                            width: 100,
+                            height: 30,
+                            rotation: 0,
+                            text: text,
+                            color: '#000000'
+                        }
+                    };
+                    objects.push(currentObject);
+                    renderCanvas();
+
+                    if (ws) {
+                        ws.send(JSON.stringify({
+                            type: 'object_update',
+                            object: currentObject
+                        }));
+                    }
+                    currentObject = null;
+                    isDrawing = false;
+                }
+                break;
+        }
+    }
+
+    function draw(e) {
+        if (!isDrawing || !currentObject) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+
+        const currentX = (e.clientX - rect.left) * scaleX;
+        const currentY = (e.clientY - rect.top) * scaleY;
+
+        currentObject.data.width = Math.abs(currentX - startX);
+        currentObject.data.height = Math.abs(currentY - startY);
+        currentObject.data.x = Math.min(startX, currentX);
+        currentObject.data.y = Math.min(startY, currentY);
+
+        renderCanvas();
+
+        drawObject(currentObject);
+    }
+
+    function stopDrawing(e) {
+        if (!isDrawing || !currentObject) return;
+
+        objects.push(currentObject);
+
+        if (ws) {
+            ws.send(JSON.stringify({
+                type: 'object_update',
+                object: currentObject
+            }));
+        }
+
+        renderCanvas();
+
+        currentObject = null;
+        isDrawing = false;
+    }
+
+    canvas.addEventListener('click', function (e) {
+        if (currentTool !== 'select') return;
+
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+
+        const clickX = (e.clientX - rect.left) * scaleX;
+        const clickY = (e.clientY - rect.top) * scaleY;
+
+        for (let i = objects.length - 1; i >= 0; i--) {
+            const obj = objects[i];
+
+            if (clickX >= obj.data.x &&
+                clickX <= obj.data.x + obj.data.width &&
+                clickY >= obj.data.y &&
+                clickY <= obj.data.y + obj.data.height) {
+
+                if (focusedObjects[obj.id] && focusedObjects[obj.id] !== currentUser?.name) {
+                    alert(`Объект редактирует ${focusedObjects[obj.id]}`);
+                    return;
+                }
+
+                if (selectedObject && selectedObject.id !== obj.id && ws) {
+                    ws.send(JSON.stringify({
+                        type: 'blur',
+                        object_id: selectedObject.id
+                    }));
+                }
+
+                if (ws) {
+                    ws.send(JSON.stringify({
+                        type: 'focus',
+                        object_id: obj.id
+                    }));
+                }
+
+                selectedObject = obj;
+
+                renderCanvas();
+                drawSelection(selectedObject);
+
+                break;
+            }
+        }
+    });
+
+    function drawSelection(obj) {
+        ctx.save();
+        ctx.strokeStyle = '#1a73e8';
+        ctx.lineWidth = 3;
+        ctx.setLineDash([5, 5]);
+        ctx.strokeRect(obj.data.x - 5, obj.data.y - 5,
+            obj.data.width + 10, obj.data.height + 10);
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#1a73e8';
+
+        ctx.fillRect(obj.data.x - 7, obj.data.y - 7, 10, 10);
+        ctx.fillRect(obj.data.x + obj.data.width - 3, obj.data.y - 7, 10, 10);
+        ctx.fillRect(obj.data.x - 7, obj.data.y + obj.data.height - 3, 10, 10);
+        ctx.fillRect(obj.data.x + obj.data.width - 3, obj.data.y + obj.data.height - 3, 10, 10);
+
+        ctx.restore();
+    }
+
+
+    canvas.addEventListener('mousedown', function (e) {
+        if (currentTool !== 'select' || !selectedObject) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+
+        const clickX = (e.clientX - rect.left) * scaleX;
+        const clickY = (e.clientY - rect.top) * scaleY;
+
+        const margin = 10;
+        if (clickX >= selectedObject.data.x - margin &&
+            clickX <= selectedObject.data.x + margin &&
+            clickY >= selectedObject.data.y - margin &&
+            clickY <= selectedObject.data.y + margin) {
+            isResizing = 'top-left';
+            e.preventDefault();
+        } else if (clickX >= selectedObject.data.x + selectedObject.data.width - margin &&
+            clickX <= selectedObject.data.x + selectedObject.data.width + margin &&
+            clickY >= selectedObject.data.y - margin &&
+            clickY <= selectedObject.data.y + margin) {
+            isResizing = 'top-right';
+            e.preventDefault();
+        } else if (clickX >= selectedObject.data.x - margin &&
+            clickX <= selectedObject.data.x + margin &&
+            clickY >= selectedObject.data.y + selectedObject.data.height - margin &&
+            clickY <= selectedObject.data.y + selectedObject.data.height + margin) {
+            isResizing = 'bottom-left';
+            e.preventDefault();
+        } else if (clickX >= selectedObject.data.x + selectedObject.data.width - margin &&
+            clickX <= selectedObject.data.x + selectedObject.data.width + margin &&
+            clickY >= selectedObject.data.y + selectedObject.data.height - margin &&
+            clickY <= selectedObject.data.y + selectedObject.data.height + margin) {
+            isResizing = 'bottom-right';
+            e.preventDefault();
+        } else if (clickX >= selectedObject.data.x &&
+            clickX <= selectedObject.data.x + selectedObject.data.width &&
+            clickY >= selectedObject.data.y &&
+            clickY <= selectedObject.data.y + selectedObject.data.height) {
+            isMoving = true;
+            moveOffsetX = clickX - selectedObject.data.x;
+            moveOffsetY = clickY - selectedObject.data.y;
+            e.preventDefault();
+        }
+    });
+
+    canvas.addEventListener('mousemove', function (e) {
+        if (!selectedObject) return;
+
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = canvas.width / rect.width;
+        const scaleY = canvas.height / rect.height;
+
+        const moveX = (e.clientX - rect.left) * scaleX;
+        const moveY = (e.clientY - rect.top) * scaleY;
+
+        if (isMoving) {
+            let newX = moveX - moveOffsetX;
+            let newY = moveY - moveOffsetY;
+
+            newX = Math.max(0, Math.min(newX, 1600 - selectedObject.data.width));
+            newY = Math.max(0, Math.min(newY, 900 - selectedObject.data.height));
+
+            selectedObject.data.x = newX;
+            selectedObject.data.y = newY;
+
+            renderCanvas();
+            drawSelection(selectedObject);
+
+        } else if (isResizing) {
+            const originalAspectRatio = selectedObject.data.width / selectedObject.data.height;
+
+            let newWidth = selectedObject.data.width;
+            let newHeight = selectedObject.data.height;
+            let newX = selectedObject.data.x;
+            let newY = selectedObject.data.y;
+
+            const shiftPressed = e.shiftKey;
+
+            switch (isResizing) {
+                case 'top-left':
+                    newWidth = selectedObject.data.x + selectedObject.data.width - moveX;
+                    newHeight = selectedObject.data.y + selectedObject.data.height - moveY;
+                    newX = moveX;
+                    newY = moveY;
+
+                    if (shiftPressed) {
+                        if (Math.abs(newWidth) > Math.abs(newHeight)) {
+                            newHeight = newWidth / originalAspectRatio;
+                            newY = selectedObject.data.y + selectedObject.data.height - newHeight;
+                        } else {
+                            newWidth = newHeight * originalAspectRatio;
+                            newX = selectedObject.data.x + selectedObject.data.width - newWidth;
+                        }
+                    }
+                    break;
+
+                case 'top-right':
+                    newWidth = moveX - selectedObject.data.x;
+                    newHeight = selectedObject.data.y + selectedObject.data.height - moveY;
+                    newY = moveY;
+
+                    if (shiftPressed) {
+                        if (Math.abs(newWidth) > Math.abs(newHeight)) {
+                            newHeight = newWidth / originalAspectRatio;
+                            newY = selectedObject.data.y + selectedObject.data.height - newHeight;
+                        } else {
+                            newWidth = newHeight * originalAspectRatio;
+                        }
+                    }
+                    break;
+
+                case 'bottom-left':
+                    newWidth = selectedObject.data.x + selectedObject.data.width - moveX;
+                    newHeight = moveY - selectedObject.data.y;
+                    newX = moveX;
+
+                    if (shiftPressed) {
+                        if (Math.abs(newWidth) > Math.abs(newHeight)) {
+                            newHeight = newWidth / originalAspectRatio;
+                        } else {
+                            newWidth = newHeight * originalAspectRatio;
+                            newX = selectedObject.data.x + selectedObject.data.width - newWidth;
+                        }
+                    }
+                    break;
+
+                case 'bottom-right':
+                    newWidth = moveX - selectedObject.data.x;
+                    newHeight = moveY - selectedObject.data.y;
+
+                    if (shiftPressed) {
+                        if (Math.abs(newWidth) > Math.abs(newHeight)) {
+                            newHeight = newWidth / originalAspectRatio;
+                        } else {
+                            newWidth = newHeight * originalAspectRatio;
+                        }
+                    }
+                    break;
+            }
+
+            const minSize = 20; // сделать глобал?
+            if (newWidth >= minSize && newHeight >= minSize) {
+                if (newX >= 0 && newY >= 0 &&
+                    newX + newWidth <= 1600 && newY + newHeight <= 900) {
+
+                    selectedObject.data.width = newWidth;
+                    selectedObject.data.height = newHeight;
+                    selectedObject.data.x = newX;
+                    selectedObject.data.y = newY;
+
+                    renderCanvas();
+                    drawSelection(selectedObject);
+
+                    if (ws) {
+                        ws.send(JSON.stringify({
+                            type: 'object_update',
+                            object: selectedObject
+                        }));
+                    }
+                }
+            }
+        }
+    });
+
+    canvas.addEventListener('mouseup', function (e) {
+        if (isMoving && selectedObject && ws) {
+            ws.send(JSON.stringify({
+                type: 'object_update',
+                object: selectedObject
+            }));
+        }
+
+        isMoving = false;
+        isResizing = false;
+    });
+
+    function rotateSelected(angle) {
+        selectedObject.data.rotation = (selectedObject.data.rotation || 0) + angle;
+        renderCanvas();
+        drawSelection(selectedObject);
+
+        if (ws) {
+            ws.send(JSON.stringify({
+                type: 'object_update',
+                object: selectedObject
+            }));
+        }
+    }
+
+    function resizeSelected(deltaWidth, deltaHeight) {
+        if (!selectedObject) return;
+
+        selectedObject.data.width += deltaWidth;
+        selectedObject.data.height += deltaHeight;
+
+        if (selectedObject.data.x + selectedObject.data.width > 1600) {
+            selectedObject.data.width = 1600 - selectedObject.data.x;
+        }
+        if (selectedObject.data.y + selectedObject.data.height > 900) {
+            selectedObject.data.height = 900 - selectedObject.data.y;
+        }
+
+        renderCanvas();
+        drawSelection(selectedObject);
+
+        if (ws) {
+            ws.send(JSON.stringify({
+                type: 'object_update',
+                object: selectedObject
+            }));
+        }
+    }
+
+    function deleteSelected() {
+        if (!selectedObject) {
+            alert('Сначала выберите объект');
+            return;
+        }
+
+        if (confirm('Удалить объект?')) {
+            const index = objects.findIndex(o => o.id === selectedObject.id);
+            if (index !== -1) {
+                objects.splice(index, 1);
+            }
+
+            if (ws) {
+                ws.send(JSON.stringify({
+                    type: 'object_delete',
+                    object_id: selectedObject.id
+                }));
+            }
+
+            selectedObject = null;
+            renderCanvas();
+        }
+    }
+
+    function drawObject(obj) {
+        ctx.save();
+
+        ctx.translate(obj.data.x + obj.data.width / 2, obj.data.y + obj.data.height / 2);
+        ctx.rotate((obj.data.rotation || 0) * Math.PI / 180);
+        ctx.translate(-obj.data.width / 2, -obj.data.height / 2);
+
+        ctx.fillStyle = obj.data.color || '#000';
+        ctx.strokeStyle = '#000';
+        ctx.lineWidth = 2;
+
+        switch (obj.type) {
+            case 'rectangle':
+                ctx.fillRect(0, 0, obj.data.width, obj.data.height);
+                ctx.strokeRect(0, 0, obj.data.width, obj.data.height);
+                break;
+
+            case 'circle':
+                ctx.beginPath();
+                ctx.arc(obj.data.width / 2, obj.data.height / 2,
+                    Math.min(obj.data.width, obj.data.height) / 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+                break;
+
+            case 'line':
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(obj.data.width, obj.data.height);
+                ctx.stroke();
+                break;
+
+            case 'text':
+                ctx.font = '20px Arial';
+                ctx.fillStyle = '#000';
+                ctx.fillText(obj.data.text || 'Текст', 0, 20);
+                break;
+
+            case 'image':
+                const img = new Image();
+                img.crossOrigin = "Anonymous";
+                img.onload = function () {
+                    ctx.save();
+                    ctx.translate(obj.data.x + obj.data.width / 2, obj.data.y + obj.data.height / 2);
+                    ctx.rotate((obj.data.rotation || 0) * Math.PI / 180);
+                    ctx.translate(-obj.data.width / 2, -obj.data.height / 2);
+
+                    ctx.drawImage(img, 0, 0, obj.data.width, obj.data.height);
+
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 2;
+                    ctx.strokeRect(0, 0, obj.data.width, obj.data.height);
+
+                    ctx.restore();
+                };
+                img.src = obj.data.url;
+                break;
+        }
+
+        ctx.restore();
+    }
+
+    function setTool(tool) {
+        currentTool = tool;
+        document.querySelectorAll('.tool-btn').forEach(btn => btn.classList.remove('active'));
+        event.target.classList.add('active');
+    }
+
+    function addImage() {
+        const url = prompt('Введите URL изображения:');
+        if (!url) return;
+
+        const newId = 'obj_' + Date.now();
+        const minSize = 100;
+
+        const img = new Image();
+        img.crossOrigin = "Anonymous";
+
+        img.onload = function () {
+            const newObj = {
+                id: newId,
+                type: 'image',
+                data: {
+                    x: 100,
+                    y: 100,
+                    width: minSize,
+                    height: minSize,
+                    rotation: 0,
+                    url: url,
+                    originalWidth: img.width,
+                    originalHeight: img.height
+                }
+            };
+
+            objects.push(newObj);
+            renderCanvas();
+
+            if (ws) {
+                ws.send(JSON.stringify({
+                    type: 'object_update',
+                    object: newObj
+                }));
+            }
+        };
+
+        img.onerror = function () {
+            alert('Не удалось загрузить изображение. Проверьте URL и убедитесь, что изображение доступно.');
+        };
+
+        img.src = url;
+    }
+
+    async function shareBoard() {
+        const email = document.getElementById('shareEmail').value;
+        if (!email) return;
+
+        try {
+            const response = await fetch(`/api/boards/${currentBoard}/share`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${token}`
+                },
+                body: JSON.stringify({email})
+            });
+
+            if (response.ok) {
+                alert('Доступ предоставлен');
+                document.getElementById('shareEmail').value = '';
+            } else {
+                const data = await response.json();
+                alert(data.detail?.email || 'Ошибка');
+            }
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+        }
+    }
+
+    async function makePublic() {
+        if (!currentBoard) {
+            alert('Доска не выбрана');
+            return;
+        }
+
+        try {
+            const response = await fetch(`/api/boards/${currentBoard}/public`, {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                const data = await response.json();
+                const link = document.getElementById('publicLink');
+                link.textContent = window.location.origin + data.public_url;
+                link.classList.remove('hidden');
+
+                // Скрываем кнопку "Сделать публичной"
+                const makePublicBtn = document.querySelector('.share-section button[onclick="makePublic()"]');
+                if (makePublicBtn) makePublicBtn.style.display = 'none';
+            } else {
+                const error = await response.json();
+                alert(error.detail || 'Ошибка');
+            }
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+            alert('Ошибка соединения');
+        }
+    }
+
+    async function toggleLike(boardId) {
+        if (!token) {
+            alert('Войдите, чтобы ставить лайки');
+            return;
+        }
+
+        const board = boards.find(b => b.id === boardId);
+        const method = board.is_liked ? 'DELETE' : 'POST';
+
+        try {
+            const response = await fetch(`/api/boards/${boardId}/like`, {
+                method: method,
+                headers: {
+                    'Authorization': `Bearer ${token}`
+                }
+            });
+
+            if (response.ok) {
+                board.is_liked = !board.is_liked;
+                const data = await response.json();
+                board.likes_count = data.likes_count;
+                renderBoards(boards);
+            }
+
+        } catch (error) {
+            console.error('Ошибка:', error);
+        }
+    }
+
+    function showMyBoards() {
+        loadMyBoards();
+    }
+
+    function showPublicBoards() {
+        loadPublicBoards();
+    }
+</script>
+</body>
+</html>
